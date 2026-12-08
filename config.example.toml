@@ -49,5 +49,6 @@ watch_dir = "/Volumes/NAS/Media/Inbox/Movies"      # Linux: /mnt/nas/Media/Inbox
 output_dir = "/Volumes/NAS/Media/Encoded/Movies"
 originals_dir = "/Volumes/NAS/Media/Originals/Movies"
 output_extension = "mp4"
+# title_subdir = true                              # Encoded/Movies/<title>/<title>.mp4 instead of Encoded/Movies/<title>.mp4
 # preset_file = "/path/to/explicit.json"           # overrides preset_dir convention
 # preset_name = "My 1080p H265"                    # pick a specific preset in the file

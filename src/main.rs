@@ -93,8 +93,12 @@ fn print_plan(cfg: &ResolvedConfig) {
             folder.preset_file.display(),
             folder.preset_name
         );
+        let layout = match folder.title_subdir {
+            true => "<title>/<title>",
+            false => "*",
+        };
         println!(
-            "    output:    {}/*.{}",
+            "    output:    {}/{layout}.{}",
             folder.output_dir.display(),
             folder.output_extension
         );

@@ -17,7 +17,9 @@ Built for a Mac mini running 24/7 against a NAS, and for Ubuntu Linux.
    -i <input> -o <output>.hbtmp`, reading the actual preset name from the JSON.
 5. On a verified success (exit ok + output exists + size ≥ min + no error in
    output), the temp file is renamed into place and the original is moved to
-   the originals folder.
+   the originals folder. With `title_subdir = true` on a folder, each encode
+   gets its own directory named after the input file:
+   `<output_dir>/Peasant (1976)/Peasant (1976).mkv`.
 6. Queue state is persisted, so a restart resumes cleanly. Optional ntfy.sh
    notifications fire on failure, per item, and when the queue empties.
 

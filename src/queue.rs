@@ -25,6 +25,9 @@ pub struct Job {
     pub preset_file: PathBuf,
     pub preset_name: String,
     pub output_path: PathBuf,
+    /// The folder's configured `output_dir` (empty for jobs queued by older builds).
+    #[serde(default)]
+    pub output_dir: PathBuf,
     pub originals_dir: PathBuf,
     #[serde(default)]
     pub failed_dir: PathBuf,
@@ -34,6 +37,18 @@ pub struct Job {
     #[serde(default)]
     pub retry_after: Option<u64>,
     pub enqueued_at: u64,
+}
+
+impl Job {
+    /// The configured output dir. A per-title subdir doesn't exist until its
+    /// first encode, so callers that need "is the share there?" use this.
+    /// Jobs persisted before `output_dir` existed fall back to the output's parent.
+    pub fn output_root(&self) -> &Path {
+        match self.output_dir.as_os_str().is_empty() {
+            true => self.output_path.parent().unwrap_or(Path::new("")),
+            false => &self.output_dir,
+        }
+    }
 }
 
 #[derive(Debug, Default, Serialize, Deserialize)]
@@ -170,6 +185,7 @@ pub fn new_job(folder: &crate::config::ResolvedFolder, input: PathBuf, output: P
         preset_file: folder.preset_file.clone(),
         preset_name: folder.preset_name.clone(),
         output_path: output,
+        output_dir: folder.output_dir.clone(),
         originals_dir: folder.originals_dir.clone(),
         failed_dir: folder.failed_dir.clone(),
         status: JobStatus::Pending,
