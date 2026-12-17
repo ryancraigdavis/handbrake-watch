@@ -14,6 +14,18 @@ pub fn temp_path(output: &Path) -> PathBuf {
     PathBuf::from(name)
 }
 
+/// Drop an unfinished encode's temp file, plus its per-title dir if that is
+/// now empty, so a failure doesn't leave a hollow title folder behind.
+pub async fn discard_temp(job: &Job) {
+    let _ = tokio::fs::remove_file(temp_path(&job.output_path)).await;
+    if let Some(dir) = job.output_path.parent() {
+        if dir != job.output_root() {
+            // remove_dir only succeeds on an empty dir.
+            let _ = tokio::fs::remove_dir(dir).await;
+        }
+    }
+}
+
 /// Rename the temp output into place and move the original aside.
 pub async fn finalize(job: &Job, temp: &Path) -> Result<()> {
     move_file(temp, &job.output_path)
@@ -136,5 +148,59 @@ mod tests {
             .unwrap();
         assert!(body.contains("boom reason"));
         let _ = tokio::fs::remove_dir_all(&base).await;
+    }
+
+    fn job_for(output_dir: &Path, output_path: &Path) -> Job {
+        Job {
+            id: uuid::Uuid::new_v4(),
+            input_path: PathBuf::new(),
+            folder_name: "f".into(),
+            preset_file: PathBuf::new(),
+            preset_name: "p".into(),
+            output_path: output_path.to_path_buf(),
+            output_dir: output_dir.to_path_buf(),
+            originals_dir: PathBuf::new(),
+            failed_dir: PathBuf::new(),
+            status: crate::queue::JobStatus::Pending,
+            attempts: 0,
+            retry_after: None,
+            enqueued_at: 0,
+        }
+    }
+
+    #[tokio::test]
+    async fn discard_temp_removes_empty_title_dir() {
+        let tmp = tempfile::tempdir().unwrap();
+        let title = tmp.path().join("Peasant (1976)");
+        tokio::fs::create_dir(&title).await.unwrap();
+        let output = title.join("Peasant (1976).mkv");
+        tokio::fs::write(temp_path(&output), b"partial")
+            .await
+            .unwrap();
+
+        discard_temp(&job_for(tmp.path(), &output)).await;
+
+        assert!(!title.exists(), "empty title dir should be removed");
+        assert!(tmp.path().is_dir(), "output root must survive");
+    }
+
+    #[tokio::test]
+    async fn discard_temp_keeps_non_empty_title_dir_and_flat_root() {
+        let tmp = tempfile::tempdir().unwrap();
+        let title = tmp.path().join("Movie");
+        tokio::fs::create_dir(&title).await.unwrap();
+        tokio::fs::write(title.join("Movie.srt"), b"subs")
+            .await
+            .unwrap();
+        discard_temp(&job_for(tmp.path(), &title.join("Movie.mkv"))).await;
+        assert!(title.join("Movie.srt").exists(), "other files keep the dir");
+
+        // Flat layout: the output's parent *is* the root, which is never removed,
+        // even when empty and even for legacy jobs with no output_dir recorded.
+        let flat = tmp.path().join("flat");
+        tokio::fs::create_dir(&flat).await.unwrap();
+        discard_temp(&job_for(&flat, &flat.join("Clip.mkv"))).await;
+        discard_temp(&job_for(Path::new(""), &flat.join("Clip.mkv"))).await;
+        assert!(flat.is_dir());
     }
 }

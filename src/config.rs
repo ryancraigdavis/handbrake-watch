@@ -122,6 +122,9 @@ pub struct Folder {
     pub output_dir: String,
     pub originals_dir: String,
     pub output_extension: String,
+    /// Put each encode in its own `<output_dir>/<title>/` (title = input file stem).
+    #[serde(default)]
+    pub title_subdir: bool,
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -144,6 +147,7 @@ pub struct ResolvedFolder {
     pub originals_dir: PathBuf,
     pub failed_dir: PathBuf,
     pub output_extension: String,
+    pub title_subdir: bool,
     pub preset_file: PathBuf,
     pub preset_name: String,
 }
@@ -220,6 +224,7 @@ fn resolve_folder(
         originals_dir,
         failed_dir,
         output_extension: f.output_extension.clone(),
+        title_subdir: f.title_subdir,
         preset_file,
         preset_name: info.name,
     })
@@ -400,5 +405,18 @@ mod tests {
         let watch = vec![PathBuf::from("/data/inbox")];
         let sibling = PathBuf::from("/data/encoded");
         assert!(assert_outside(&sibling, &watch, "output_dir").is_ok());
+    }
+
+    #[test]
+    fn title_subdir_is_opt_in() {
+        let folder = |extra: &str| -> Folder {
+            toml::from_str(&format!(
+                "name = \"f\"\nwatch_dir = \"/w\"\noutput_dir = \"/o\"\n\
+                 originals_dir = \"/r\"\noutput_extension = \"mkv\"\n{extra}"
+            ))
+            .unwrap()
+        };
+        assert!(!folder("").title_subdir);
+        assert!(folder("title_subdir = true").title_subdir);
     }
 }

@@ -314,12 +314,15 @@ fn output_exists(folder: &ResolvedFolder, input: &Path) -> bool {
     output_path_for(folder, input).exists()
 }
 
-/// `<output_dir>/<input stem>.<output_extension>`
+/// `<output_dir>/<input stem>.<output_extension>`, or with `title_subdir`
+/// `<output_dir>/<input stem>/<input stem>.<output_extension>`.
 pub fn output_path_for(folder: &ResolvedFolder, input: &Path) -> PathBuf {
     let stem = input.file_stem().unwrap_or_default().to_string_lossy();
-    folder
-        .output_dir
-        .join(format!("{stem}.{}", folder.output_extension))
+    let dir = match folder.title_subdir {
+        true => folder.output_dir.join(stem.as_ref()),
+        false => folder.output_dir.clone(),
+    };
+    dir.join(format!("{stem}.{}", folder.output_extension))
 }
 
 /// Wait for the file to stop changing, then enqueue it.
@@ -474,8 +477,10 @@ async fn wait_while_paused(
 
 /// Whether the job's watch dir and output dir are both reachable right now.
 /// Both live on the share, so either one vanishing means the mount is gone.
+/// Checks the configured output dir, not the output's parent: a per-title
+/// subdir legitimately doesn't exist until the encode creates it.
 fn mount_ok(job: &Job) -> bool {
-    dir_present(&job.input_path) && dir_present(&job.output_path)
+    dir_present(&job.input_path) && job.output_root().is_dir()
 }
 
 fn dir_present(file: &Path) -> bool {
@@ -580,7 +585,7 @@ async fn run_one(
 /// input to `failed/` so rescans don't re-queue it. Not counted as processed or failed.
 async fn after_skip(queue: &Queue, tracked: &Tracked, reporter: &Arc<dyn Reporter>, job: &Job) {
     queue.complete();
-    let _ = tokio::fs::remove_file(mover::temp_path(&job.output_path)).await;
+    mover::discard_temp(job).await;
     release(tracked, &job.input_path);
     let name = file_name(&job.input_path);
     match mover::move_to_failed(&job.input_path, &job.failed_dir, "skipped via control API").await {
@@ -733,7 +738,7 @@ async fn process_job(
     let temp = mover::temp_path(&job.output_path);
     let result = encode_and_move(cfg, job, &temp, reporter, control).await;
     if result.is_err() {
-        let _ = tokio::fs::remove_file(&temp).await;
+        mover::discard_temp(job).await;
     }
     result
 }
@@ -787,6 +792,7 @@ mod tests {
             preset_file: PathBuf::new(),
             preset_name: "p".into(),
             output_path: output.to_path_buf(),
+            output_dir: output.parent().unwrap().to_path_buf(),
             originals_dir: PathBuf::new(),
             failed_dir: PathBuf::new(),
             status: JobStatus::Pending,
@@ -806,6 +812,62 @@ mod tests {
         assert!(mount_ok(&job_at(&present_in, &present_out)));
         assert!(!mount_ok(&job_at(&gone_in, &present_out)));
         assert!(!mount_ok(&job_at(&present_in, &gone_out)));
+    }
+
+    #[test]
+    fn mount_ok_ignores_not_yet_created_title_dir() {
+        let tmp = tempfile::tempdir().unwrap();
+        let input = tmp.path().join("in.mkv");
+        let mut job = job_at(
+            &input,
+            &tmp.path().join("Peasant (1976)/Peasant (1976).mkv"),
+        );
+        job.output_dir = tmp.path().to_path_buf();
+        assert!(mount_ok(&job), "a missing title dir is not a missing mount");
+        job.output_dir = tmp.path().join("gone");
+        assert!(!mount_ok(&job), "a missing output root still is");
+    }
+
+    #[test]
+    fn legacy_job_without_output_dir_checks_output_parent() {
+        let tmp = tempfile::tempdir().unwrap();
+        let json = format!(
+            r#"{{"id":"{}","input_path":"{in_}","folder_name":"f","preset_file":"","preset_name":"p",
+                "output_path":"{out}","originals_dir":"","status":"Pending","attempts":0,"enqueued_at":0}}"#,
+            uuid::Uuid::new_v4(),
+            in_ = tmp.path().join("in.mkv").display(),
+            out = tmp.path().join("out.mkv").display(),
+        );
+        let job: Job = serde_json::from_str(&json).unwrap();
+        assert_eq!(job.output_root(), tmp.path());
+        assert!(mount_ok(&job));
+    }
+
+    fn folder(title_subdir: bool) -> ResolvedFolder {
+        ResolvedFolder {
+            name: "f".into(),
+            watch_dir: PathBuf::from("/in"),
+            output_dir: PathBuf::from("/media/encoded"),
+            originals_dir: PathBuf::new(),
+            failed_dir: PathBuf::new(),
+            output_extension: "mkv".into(),
+            title_subdir,
+            preset_file: PathBuf::new(),
+            preset_name: "p".into(),
+        }
+    }
+
+    #[test]
+    fn output_path_flat_or_per_title() {
+        let input = Path::new("/in/Peasant (1976).mkv");
+        assert_eq!(
+            output_path_for(&folder(false), input),
+            PathBuf::from("/media/encoded/Peasant (1976).mkv")
+        );
+        assert_eq!(
+            output_path_for(&folder(true), input),
+            PathBuf::from("/media/encoded/Peasant (1976)/Peasant (1976).mkv")
+        );
     }
 
     #[test]
